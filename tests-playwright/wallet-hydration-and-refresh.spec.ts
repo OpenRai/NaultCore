@@ -8,6 +8,7 @@ type HistoryRow = {
   link_as_account: string;
   local_timestamp: string;
   height: string;
+  confirmed: boolean;
 };
 
 test('uses Wallet accounts as the first menu entry and the balance card as the dashboard link', async ({ seededPage }) => {
@@ -44,6 +45,7 @@ function historyRow(hash: string, timestamp: number): HistoryRow {
     link_as_account: 'nano_377ek7uu895gbkyss6sf75ip8gddq84w3no7ur7emtn6yg65po9krfib66ni',
     local_timestamp: String(timestamp),
     height: String(timestamp),
+    confirmed: true,
   };
 }
 
@@ -184,7 +186,8 @@ test('shows cached activity while fetching, then refreshes it after wallet recon
     await seededPage.setViewportSize({ width, height: 844 });
     await expect(activityRow.locator('.col-amount')).toBeVisible();
     await expect(activityRow.locator('.tx-local-account')).toBeVisible();
-    await expect(activityRow).toHaveCSS('display', width < 1200 ? 'grid' : 'table-row');
+    const tableWidth = await seededPage.locator('app-transaction-table').evaluate(table => table.clientWidth);
+    await expect(activityRow).toHaveCSS('display', tableWidth < 800 ? 'grid' : 'table-row');
     const wrapper = seededPage.locator('.tx-table-wrapper');
     expect(await wrapper.evaluate(element => element.scrollWidth <= element.clientWidth), `table fits at ${width}px`).toBe(true);
     expect(await seededPage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `page fits at ${width}px`).toBe(true);

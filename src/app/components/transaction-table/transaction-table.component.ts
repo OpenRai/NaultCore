@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, ChangeDetectorRef, Component, Input, inject } from '@angular/core';
+import { ChangeDetectionStrategy, ChangeDetectorRef, Component, Input, TemplateRef, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { interval } from 'rxjs';
 import BigNumber from 'bignumber.js';
@@ -45,10 +45,12 @@ export class TransactionTableComponent {
   /** Every transaction available to this view, already merged and sorted. */
   @Input() transactions: ReadonlyArray<WalletTransaction> = [];
 
-  /** Distinct local accounts, for the account filter. Hidden when there is only one. */
+  /** Local accounts used to label counterparties and populate the account filter. */
   @Input() accounts: ReadonlyArray<{ id: string; label: string }> = [];
 
+  @Input() allowAccountFilter = true;
   @Input() loading = false;
+  @Input() rowActions?: TemplateRef<{ $implicit: WalletTransaction }>;
 
   filter: TransactionFilter = { ...EMPTY_TRANSACTION_FILTER };
 
@@ -82,7 +84,7 @@ export class TransactionTableComponent {
   }
 
   get showAccountFilter(): boolean {
-    return this.accounts.length > 1;
+    return this.allowAccountFilter && this.accounts.length > 1;
   }
 
   get totals() {
@@ -91,7 +93,7 @@ export class TransactionTableComponent {
     let outgoing = new BigNumber(0);
     for (const row of rows) {
       if (row.direction === 'received') incoming = incoming.plus(row.amount);
-      else outgoing = outgoing.plus(row.amount);
+      else if (row.direction === 'sent') outgoing = outgoing.plus(row.amount);
     }
     return { incoming, outgoing };
   }
@@ -221,6 +223,10 @@ export class TransactionTableComponent {
 
   isOwned(account: string): boolean {
     return this.accounts.some(a => a.id === account);
+  }
+
+  cssLabel(label: string): string {
+    return JSON.stringify(label);
   }
 
   isoDate(timestamp: number | null): string | null {

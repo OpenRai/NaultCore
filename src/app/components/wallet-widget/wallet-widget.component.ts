@@ -31,9 +31,11 @@ export class WalletWidgetComponent implements OnInit {
 
   modal: any = null;
   mayAttemptUnlock = true;
+  incorrectPassword = false;
   passkeyUnlockInProgress = false;
   passkeyFallbackVisible = false;
   passwordOnly = false;
+  private unlockOpener: HTMLElement | null = null;
   private passkeyAbortController: AbortController|null = null;
   timeoutIdAllowingUnlock: any = null;
 
@@ -42,6 +44,9 @@ export class WalletWidgetComponent implements OnInit {
   ngOnInit() {
     const UIkit = (window as any).UIkit;
     const modal = UIkit.modal(document.getElementById('unlock-wallet-modal'));
+    UIkit.util.on('#unlock-wallet-modal', 'shown', () => {
+      this.passwordInput?.nativeElement.focus();
+    });
     UIkit.util.on('#unlock-wallet-modal', 'hidden', () => {
       this.onModalHidden();
     });
@@ -64,6 +69,10 @@ export class WalletWidgetComponent implements OnInit {
   }
 
   showModal(passwordOnly = false) {
+    const opener = document.activeElement;
+    if (opener instanceof HTMLElement && !opener.closest('#unlock-wallet-modal')) {
+      this.unlockOpener = opener;
+    }
     // A second ordinary request must not weaken an active password-only prompt.
     this.passwordOnly = passwordOnly || (this.passwordOnly && this.walletService.isLocked());
     this.passkeyAbortController?.abort();
@@ -71,6 +80,7 @@ export class WalletWidgetComponent implements OnInit {
     this.passkeyUnlockInProgress = false;
     this.unlockPassword = '';
     this.passkeyFallbackVisible = this.passwordOnly || !this.walletService.canUsePasskeyUnlock;
+    this.incorrectPassword = false;
     this.mayAttemptUnlock = true;
     this.modal.show();
     if (!this.passwordOnly && this.walletService.canUsePasskeyUnlock) {
@@ -86,6 +96,24 @@ export class WalletWidgetComponent implements OnInit {
     this.passwordOnly = false;
     this.unlockPassword = '';
     this.walletService.cancelWalletUnlockRequest();
+    if (this.unlockOpener?.isConnected) this.unlockOpener.focus();
+    this.unlockOpener = null;
+  }
+
+  keepUnlockFocus(event: KeyboardEvent): void {
+    if (event.key !== 'Tab' || event.defaultPrevented) return;
+    const modal = event.currentTarget as HTMLElement;
+    const controls = Array.from(modal.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled])'))
+      .filter(control => control.getClientRects().length > 0);
+    const first = controls[0];
+    const last = controls.at(-1);
+    if (event.shiftKey && (document.activeElement === first || document.activeElement === modal)) {
+      event.preventDefault();
+      last?.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first?.focus();
+    }
   }
 
   async lockWallet() {
@@ -124,7 +152,7 @@ export class WalletWidgetComponent implements OnInit {
     this.unlockPassword = '';
 
     if (params.focusInputElement === true) {
-      setTimeout(() => { this.passwordInput.nativeElement.focus(); }, 10);
+      setTimeout(() => { this.passwordInput?.nativeElement.focus(); }, 10);
     }
   }
 
@@ -133,6 +161,7 @@ export class WalletWidgetComponent implements OnInit {
       return;
     }
 
+    this.incorrectPassword = false;
     this.mayAttemptUnlock = false;
 
     if (this.timeoutIdAllowingUnlock !== null) {
@@ -163,6 +192,7 @@ export class WalletWidgetComponent implements OnInit {
 
       this.allowUnlock({ focusInputElement: false });
     } else {
+      this.incorrectPassword = true;
       this.notificationService.sendError(`Incorrect password, please try again!`, { identifier: 'wrong-password' });
     }
   }

@@ -90,8 +90,8 @@ jobs:
       - name: Run Playwright tests
         env:
           NANO_TEST_SEED: ${{ secrets.NANO_TEST_SEED }}
-          # Keep the funded wallet fixture for UI coverage; live sends require
-          # CPU-bound Nano PoW that can stall for minutes on hosted runners.
+          # Verify signed sends against a deterministic synthetic ledger in CI.
+          NANO_E2E_POW: mock
           SKIP_ONCHAIN_E2E: 'true'
           CI: 'true'
         run: pnpm exec playwright test --reporter=html

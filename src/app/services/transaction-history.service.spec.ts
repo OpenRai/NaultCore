@@ -43,6 +43,7 @@ describe('TransactionHistoryService', () => {
     link_as_account: 'nano_theirs',
     local_timestamp: '1600000000',
     height: '100',
+    confirmed: 'true',
     ...over,
   });
 
@@ -79,6 +80,33 @@ describe('TransactionHistoryService', () => {
     it('returns nothing for a blank account id without calling the node', async () => {
       expect(await service.rowsFor('')).toEqual([]);
       expect(api.accountHistory).not.toHaveBeenCalled();
+    });
+
+    it('returns fresh rows when a cache read and write never complete', async () => {
+      vi.useFakeTimers();
+      const openRequest: { result: unknown; onsuccess?: () => void } = {
+        result: {
+          transaction: () => ({
+            objectStore: () => ({ get: () => ({}), put: () => ({}) }),
+          }),
+        },
+      };
+      vi.stubGlobal('indexedDB', {
+        open: () => {
+          queueMicrotask(() => openRequest.onsuccess?.());
+          return openRequest;
+        },
+      });
+      try {
+        api.accountHistory.mockResolvedValue({ history: [row()] });
+        const result = service.rowsFor(ACCOUNT);
+        await vi.advanceTimersByTimeAsync(2000);
+        await expect(result).resolves.toMatchObject([{ hash: 'h1' }]);
+        await vi.advanceTimersByTimeAsync(2000);
+      } finally {
+        vi.unstubAllGlobals();
+        vi.useRealTimers();
+      }
     });
 
     it('survives a node failure', async () => {
@@ -202,6 +230,30 @@ describe('TransactionHistoryService', () => {
 
       // A confirmed block cannot be un-confirmed, so the union is retained.
       expect(merged.map(r => r.hash).sort()).toEqual(['newer', 'older']);
+    });
+
+    it('does not reuse or persist a frontier the node has not confirmed', async () => {
+      api.accountHistory.mockResolvedValueOnce({ history: [row({ confirmed: 'false' })] });
+      const first = await service.rowsFor(ACCOUNT);
+      expect(service.toTransactions(first, ACCOUNT, 'Primary')[0].status).toBe('unconfirmed');
+      api.accountHistory.mockRejectedValueOnce(new Error('offline'));
+      await expect(service.rowsFor(ACCOUNT, 'h1')).resolves.toEqual([]);
+      expect(api.accountHistory).toHaveBeenCalledTimes(2);
+    });
+
+    it('reuses history only while the reconciled frontier matches its cached head', async () => {
+      api.accountHistory.mockResolvedValueOnce({ history: [row({ hash: 'old' })] });
+      await service.rowsFor(ACCOUNT);
+      await expect(service.rowsFor(ACCOUNT, 'OLD')).resolves.toMatchObject([{ hash: 'old' }]);
+      expect(api.accountHistory).toHaveBeenCalledTimes(1);
+
+      api.accountHistory.mockResolvedValueOnce({
+        history: [row({ hash: 'new', local_timestamp: '1700000000' })],
+      });
+      const refreshed = await service.rowsFor(ACCOUNT, 'NEW');
+      expect(refreshed.map(entry => entry.hash)).toEqual(['new', 'old']);
+      expect(api.accountHistory).toHaveBeenLastCalledWith(ACCOUNT, HISTORY_PER_ACCOUNT, true, 1, true, 'old');
+      expect(api.accountHistory).toHaveBeenCalledTimes(2);
     });
 
     it('keeps rows newest first', async () => {

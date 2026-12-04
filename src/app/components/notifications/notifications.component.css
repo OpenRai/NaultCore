@@ -21,3 +21,12 @@
 .notification-container .uk-alert {
 	pointer-events: all;
 }
+
+/* The persistent price warning must leave the controls behind it usable. */
+.notification-container .price-warning {
+	pointer-events: none;
+}
+
+.price-warning .close-notification {
+	pointer-events: auto;
+}

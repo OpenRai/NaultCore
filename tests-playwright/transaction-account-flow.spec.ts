@@ -159,3 +159,16 @@ test('omits ownership actions on external account details', async ({ seededPage 
   await expect(seededPage.getByRole('heading', { name: 'Network Explorer' })).toBeVisible();
   await expect(seededPage.getByTestId('accountDetails.transactionActions')).toHaveCount(0);
 });
+
+test('honors reduced motion on Send without removing the default transition', async ({ seededPage, testWallet }) => {
+  await seededPage.goto(`/send?account=${testWallet.accounts[0]}`);
+  const send = seededPage.getByTestId('send-page-root');
+  await expect(send).toBeVisible();
+  for (const width of [393, 1280]) {
+    await seededPage.setViewportSize({ width, height: 900 });
+    await seededPage.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(send).toHaveCSS('animation-name', 'none');
+    await seededPage.emulateMedia({ reducedMotion: 'no-preference' });
+    await expect(send).not.toHaveCSS('animation-name', 'none');
+  }
+});

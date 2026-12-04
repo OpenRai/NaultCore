@@ -142,31 +142,33 @@
   } @else {
     <!-- Rows stack below the shared desktop breakpoint. -->
     <div class="tx-table-wrapper">
-      <table class="tx-table-grid">
-        <caption class="uk-hidden">{{ labels.caption }}</caption>
-        <thead>
-          <tr>
-            <th scope="col" class="col-status">
-              <span class="uk-hidden">{{ labels.status }}</span>
+      <table class="tx-table-grid" role="table">
+        <caption class="tx-visually-hidden">{{ labels.caption }}</caption>
+        <thead role="rowgroup">
+          <tr role="row">
+            <th scope="col" role="columnheader" class="col-status">
+              <span class="tx-visually-hidden">{{ labels.status }}</span>
             </th>
-            <th scope="col" class="col-amount">{{ labels.amount }}</th>
-            <th scope="col" class="col-date">{{ labels.date }}</th>
-            <th scope="col" class="col-detail">{{ labels.details }}</th>
+            <th scope="col" role="columnheader" class="col-amount">{{ labels.amount }}</th>
+            <th scope="col" role="columnheader" class="col-date">{{ labels.date }}</th>
+            <th scope="col" role="columnheader" class="col-detail">{{ labels.details }}</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody role="rowgroup">
           @for (tx of visible; track trackByHash($index, tx)) {
             <tr
-              class="tx-row"
+              class="tx-row" role="row"
               [style.view-transition-name]="viewTransitionName(tx)"
               view-transition-class="wallet-activity-row"
               [class.tx-row-received]="tx.direction === 'received'"
               [class.tx-row-sent]="tx.direction === 'sent'"
               [class.tx-row-pending]="tx.status === 'pending'"
             >
-              <td class="col-status">
+              <td role="cell" class="col-status" [style.--label]="cssLabel(labels.status)">
                 @if (tx.status === 'pending') {
                   <span class="tx-badge tx-badge-pending">{{ labels.pending }}</span>
+                } @else if (tx.direction === 'change') {
+                  <span class="tx-badge">{{ 'general.blockactions.rep-change' | transloco }}</span>
                 } @else {
                   <span
                     class="tx-badge"
@@ -174,9 +176,13 @@
                     [class.tx-badge-sent]="tx.direction === 'sent'"
                   >{{ directionLabel(tx.direction) }}</span>
                 }
+                @if (tx.status === 'unconfirmed') {
+                  <span>{{ 'account-details.awaiting-confirmation' | transloco }}</span>
+                }
               </td>
 
-              <td class="col-amount">
+              <td role="cell" class="col-amount" [style.--label]="cssLabel(labels.amount)">
+                @if (tx.direction !== 'change') {
                 <span
                   class="tx-amount"
                   [class.tx-amount-in]="tx.direction === 'received'"
@@ -184,14 +190,15 @@
                 >
                   {{ tx.direction === 'received' ? '+' : '−' }}<app-nano-amount [raw]="tx.amount" [detailsRoute]="'/transaction/' + tx.hash" context="preview"></app-nano-amount>
                 </span>
+                }
               </td>
 
-              <td class="col-date"><time [attr.datetime]="isoDate(tx.timestamp)" [title]="exactDate(tx.timestamp)">{{ formatDate(tx.timestamp) }}</time></td>
-              <td class="col-detail">
+              <td role="cell" class="col-date" [style.--label]="cssLabel(labels.date)"><time [attr.datetime]="isoDate(tx.timestamp)" [title]="exactDate(tx.timestamp)">{{ formatDate(tx.timestamp) }}</time></td>
+              <td role="cell" class="col-detail" [style.--label]="cssLabel(labels.details)">
                 <div class="tx-detail-primary">
                   <span>{{ tx.direction === 'received' ? labels.on : labels.from }}</span>
                   <a class="tx-local-account" [routerLink]="'/account/' + tx.accountId">{{ tx.accountLabel }}</a>
-                  <span>{{ tx.direction === 'received' ? labels.from : labels.to }}</span>
+                  @if (tx.direction !== 'change') { <span>{{ tx.direction === 'received' ? labels.from : labels.to }}</span> }
                   @if (tx.counterparty && !isOwned(tx.counterparty)) {
                     <span class="tx-external">{{ labels.external }}</span>
                   }
@@ -218,6 +225,9 @@
                     [attr.data-testid]="testIds.transactionTable.hashLink"
                   >{{ tx.hash }}</a>
                 </div>
+                @if (rowActions) {
+                  <ng-container [ngTemplateOutlet]="rowActions" [ngTemplateOutletContext]="{ $implicit: tx }" />
+                }
               </td>
             </tr>
           }

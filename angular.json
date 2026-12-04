@@ -21,6 +21,11 @@
             "polyfills": ["src/polyfills.ts"],
             "assets": [
               "src/assets",
+              {
+                "glob": "nano_rspow_web_bg.wasm",
+                "input": "node_modules/nano-rspow-web",
+                "output": "assets/lib"
+              },
               "src/pow.wasm",
               "src/404.html",
               "src/manifest.webmanifest",

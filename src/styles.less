@@ -27,3 +27,21 @@
     animation: none;
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  app-wallet,
+  app-accounts,
+  app-account-details,
+  app-send,
+  app-receive,
+  app-notifications,
+  #unlock-wallet-modal {
+    &[class*="uk-animation-"],
+    [class*="uk-animation-"],
+    &.uk-modal,
+    .uk-modal-dialog {
+      animation: none;
+      transition-duration: 0s;
+    }
+  }
+}

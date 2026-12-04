@@ -12,7 +12,7 @@ const DB_VERSION = 1;
 const STORE = 'history';
 
 /** IndexedDB is an optimisation only; never let it gate the page. */
-const DB_OPEN_TIMEOUT_MS = 2000;
+const DB_TIMEOUT_MS = 2000;
 
 interface CachedAccountHistory {
   accountId: string;
@@ -30,6 +30,7 @@ interface StoredRow {
   link?: string | null;
   local_timestamp: string | null;
   height: string | null;
+  confirmed?: boolean;
 }
 
 /** bignumber.js v5 throws on unparseable input; a node value must not do that. */
@@ -62,34 +63,30 @@ export class TransactionHistoryService {
   private dbUnavailable = false;
 
   /** Rows currently held per account, merged newest-first. */
-  async rowsFor(accountId: string): Promise<StoredRow[]> {
+  async rowsFor(accountId: string, frontier?: string): Promise<StoredRow[]> {
     if (!accountId) return [];
 
-    // The node call is started before the cache read and awaited on its own, so
-    // a slow or wedged IndexedDB can delay the cached rows but can never
-    // prevent the request from being made. Awaiting the cache first would let
-    // IDB availability decide whether history loads at all.
-    const pending = this.fetchRows(accountId);
     const cachedRows = this.readCache(accountId);
-
     try {
-      const fresh = await pending;
-      const cached = await cachedRows;
-      // Deduped because a freshly fetched row is usually already in the cache;
-      // concatenating would otherwise list the same block twice.
-      return sortRows(dedupeByHash([...fresh, ...cached]));
+      // A freshly reconciled frontier can prove that the cached head is
+      // current. Without that evidence, fetch alongside the bounded disk read.
+      if (frontier) {
+        const cached = await cachedRows;
+        if (cached[0]?.hash.toUpperCase() === frontier.toUpperCase()) return cached;
+      }
+      return await this.fetchRows(accountId, cachedRows, frontier);
     } catch {
-      // Offline or the node is rate limiting us. Cached history is still worth
-      // showing; a history table that empties on a flaky connection is useless.
       return sortRows(dedupeByHash(await cachedRows));
     }
   }
 
-  /** Resolves history for many accounts with one request each, not one each. */
-  async rowsForAccounts(accountIds: ReadonlyArray<string>): Promise<Map<string, StoredRow[]>> {
+  async rowsForAccounts(
+    accountIds: ReadonlyArray<string>,
+    frontiers?: ReadonlyMap<string, string>,
+  ): Promise<Map<string, StoredRow[]>> {
     const unique = Array.from(new Set(accountIds.filter(Boolean)));
     const results = await Promise.all(
-      unique.map(async id => [id, await this.rowsFor(id)] as const),
+      unique.map(async id => [id, await this.rowsFor(id, frontiers?.get(id))] as const),
     );
     return new Map(results);
   }
@@ -116,14 +113,14 @@ export class TransactionHistoryService {
       return name && name !== id ? name : null;
     };
 
-    const confirmed: WalletTransaction[] = rows.map(row => {
+    const history: WalletTransaction[] = rows.map(row => {
       const isSend = row.subtype === 'send';
       // For a send the node reports the recipient as link_as_account; for a
       // receive the counterparty is the block it linked to.
       const counterparty = row.link_as_account ?? row.account;
       return {
         hash: row.hash,
-        ...(row.subtype === 'receive' && row.link ? { sourceHash: row.link } : {}),
+        ...((row.subtype === 'receive' || row.subtype === 'open') && row.link ? { sourceHash: row.link } : {}),
         accountId,
         accountLabel,
         direction: isSend ? 'sent' : 'received',
@@ -131,7 +128,7 @@ export class TransactionHistoryService {
         counterparty: counterparty && counterparty !== accountId ? counterparty : null,
         counterpartyLabel: label(counterparty),
         timestamp: row.local_timestamp ? Number(row.local_timestamp) : null,
-        status: 'confirmed',
+        status: row.confirmed === false ? 'unconfirmed' : 'confirmed',
         height: row.height ? Number(row.height) : null,
       };
     });
@@ -155,19 +152,34 @@ export class TransactionHistoryService {
       }));
 
     // A block that is pending here may already be confirmed in a row we hold.
-    const confirmedHashes = new Set(confirmed.flatMap(t => [t.hash, t.sourceHash].filter((hash): hash is string => !!hash)));
+    const confirmedHashes = new Set(history.filter(row => row.status === 'confirmed').flatMap(t => [t.hash, t.sourceHash].filter((hash): hash is string => !!hash)));
     return sortTransactions([
       ...pending.filter(t => !confirmedHashes.has(t.hash)),
-      ...confirmed,
+      ...history,
     ]);
   }
 
-  private async fetchRows(accountId: string): Promise<StoredRow[]> {
+  private async fetchRows(accountId: string, cachedRows: Promise<StoredRow[]>, frontier?: string): Promise<StoredRow[]> {
     const existing = this.inFlight.get(accountId);
     if (existing) return existing;
 
     const request = (async () => {
-      const response = await this.api.accountHistory(accountId, HISTORY_PER_ACCOUNT, true);
+      let response: Awaited<ReturnType<ApiService['accountHistory']>> | undefined;
+      const cachedHead = frontier ? (await cachedRows)[0]?.hash : undefined;
+      if (cachedHead) {
+        // Walk forward from the cached head, excluding that already stored block.
+        // If the node cannot bridge the gap in one page, fetch the latest window.
+        try {
+          const delta = await this.api.accountHistory(accountId, HISTORY_PER_ACCOUNT, true, 1, true, cachedHead);
+          if (Array.isArray(delta?.history)
+            && delta.history.some(row => row.hash?.toUpperCase() === frontier?.toUpperCase())) {
+            response = delta;
+          }
+        } catch {
+          // A pruned or changed node may not recognize a historical anchor.
+        }
+      }
+      response ??= await this.api.accountHistory(accountId, HISTORY_PER_ACCOUNT, true);
       const history = Array.isArray(response?.history) ? response.history : [];
       const rows = history.map((entry: any): StoredRow => ({
         hash: entry.hash ?? '',
@@ -178,10 +190,14 @@ export class TransactionHistoryService {
         link: entry.link ?? null,
         local_timestamp: entry.local_timestamp ? String(entry.local_timestamp) : null,
         height: entry.height != null ? String(entry.height) : null,
+        confirmed: entry.confirmed === true || entry.confirmed === 'true',
       })).filter(row => !!row.hash);
 
-      await this.writeCache(accountId, rows);
-      return rows;
+      const merged = sortRows(dedupeByHash([...rows, ...await cachedRows]));
+      const immutable = merged.filter(row => row.confirmed === true);
+      this.memory.set(accountId, immutable);
+      void this.writeCache(accountId, immutable);
+      return merged;
     })().finally(() => this.inFlight.delete(accountId));
 
     this.inFlight.set(accountId, request);
@@ -198,13 +214,16 @@ export class TransactionHistoryService {
     if (!db) return [];
 
     try {
-      const record = await new Promise<CachedAccountHistory | undefined>((resolve, reject) => {
+      const record = await withCacheTimeout(new Promise<CachedAccountHistory | undefined>((resolve, reject) => {
         const request = db.transaction(STORE, 'readonly').objectStore(STORE).get(accountId);
         request.onsuccess = () => resolve(request.result as CachedAccountHistory | undefined);
         request.onerror = () => reject(request.error);
-      });
-      const rows = record?.rows ?? [];
-      this.memory.set(accountId, rows);
+      }), undefined);
+      // Older cache records did not distinguish confirmed and mutable rows.
+      const rows = record?.rows.filter(row => row.confirmed === true) ?? [];
+      const latest = this.memory.get(accountId);
+      if (latest) return latest;
+      if (rows.length) this.memory.set(accountId, rows);
       return rows;
     } catch {
       return [];
@@ -212,21 +231,16 @@ export class TransactionHistoryService {
   }
 
   private async writeCache(accountId: string, rows: StoredRow[]): Promise<void> {
-    // Confirmed rows never change, so the cache holds the union of everything
-    // ever seen for this account, not just the latest page.
-    const merged = sortRows(dedupeByHash([...rows, ...(this.memory.get(accountId) ?? [])]));
-    this.memory.set(accountId, merged);
-
     const db = await this.openDb();
     if (!db) return;
 
     try {
-      await new Promise<void>((resolve, reject) => {
+      await withCacheTimeout(new Promise<void>((resolve, reject) => {
         const tx = db.transaction(STORE, 'readwrite');
-        tx.objectStore(STORE).put({ accountId, rows: merged } satisfies CachedAccountHistory);
+        tx.objectStore(STORE).put({ accountId, rows } satisfies CachedAccountHistory);
         tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-      });
+        tx.onerror = tx.onabort = () => reject(tx.error);
+      }), undefined);
     } catch {
       // A full or unavailable database must never break the page.
     }
@@ -236,16 +250,14 @@ export class TransactionHistoryService {
     if (this.dbUnavailable) return null;
     if (this.dbPromise) return this.dbPromise;
 
-    // A cache is an optimisation. If IndexedDB is slow, blocked, or broken in
-    // an embedded webview, give up on it rather than let it gate the page.
-    const guard = new Promise<IDBDatabase | null>(resolve =>
-      setTimeout(() => {
+    const opening = this.openDbUnguarded();
+    this.dbPromise = withCacheTimeout(opening, null).then(db => {
+      if (!db) {
         this.dbUnavailable = true;
-        resolve(null);
-      }, DB_OPEN_TIMEOUT_MS),
-    );
-
-    this.dbPromise = Promise.race([guard, this.openDbUnguarded()]);
+        void opening.then(lateDb => lateDb?.close());
+      }
+      return db;
+    });
 
     return this.dbPromise;
   }
@@ -277,6 +289,18 @@ export class TransactionHistoryService {
       };
       request.onblocked = () => resolve(null);
     });
+  }
+}
+
+async function withCacheTimeout<T>(operation: Promise<T>, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<T>(resolve => {
+    timer = setTimeout(() => resolve(fallback), DB_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([operation, deadline]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

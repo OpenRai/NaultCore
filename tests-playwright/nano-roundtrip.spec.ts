@@ -1,17 +1,11 @@
-/**
- * Roundtrip E2E: Send and receive XNO between own nano_ accounts.
- *
- * Prerequisites:
- *   NANO_TEST_SEED must be set in .env or .env.test (64-char hex seed with funded accounts).
- *   If unset, all tests are skipped.
- *
- * The fixture imports the wallet with two funded transfer accounts (indexes 0
- * and 1) plus an unopened index-2 account for persisted receive/open work.
- *
- * Real on-chain Nano transactions (feeless!) — no mocks.
+/** Nano send E2E for both external-address and own-account UI flows.
+ * Use NANO_E2E_POW=mock for a synthetic ledger or local/remote for funded sends.
+ * The separate fixture smoke tests retain their persisted-work seed check.
  */
 import { test, expect, unlockWalletThroughBridge } from './fixtures';
+import { confirmNanoSend, nanoSendMode, prepareNanoSend } from './nano-send-environment';
 
+const mode = nanoSendMode();
 const skipOnchain = process.env.SKIP_ONCHAIN_E2E === 'true';
 
 test.describe('nano_ roundtrip: send between own accounts', () => {
@@ -47,19 +41,17 @@ test.describe('nano_ roundtrip: send between own accounts', () => {
   });
 
   test.describe('funded transfers', () => {
-    test.use({ startupNetworkMode: 'live' });
+    test.use({ startupNetworkMode: 'live', serviceWorkers: 'block' });
 
-    test('should send XNO to second account via external address', async ({ seededPage, testWallet }) => {
-      test.skip(skipOnchain, 'SKIP_ONCHAIN_E2E=true skips fund-moving tests');
-      test.slow();
-      test.setTimeout(180000);
+    test('should send XNO to second account via external address', async ({ page: seededPage }, testInfo) => {
+      test.skip(!mode || (mode !== 'mock' && skipOnchain), 'Select NANO_E2E_POW; live modes require SKIP_ONCHAIN_E2E to be off.');
+      test.setTimeout(mode === 'local' ? 0 : 180_000);
+      const { accounts, rpc, events } = await prepareNanoSend(seededPage, mode!);
 
       // Use the wallet's explicit Send action; transaction actions live on the
       // dashboard rather than in the primary navigation.
-      await seededPage.goto('/wallet');
-      await unlockWalletThroughBridge(seededPage);
-      const sourceAccount = testWallet.accounts[0];
-      const destinationAccount = testWallet.accounts[1];
+      const sourceAccount = accounts[0];
+      const destinationAccount = accounts[1];
       await seededPage.getByTestId('wallet-send-button').click();
       await expect(seededPage.locator('[data-testid="send-page-root"]')).toBeVisible();
       await seededPage.locator(`button[data-account-id="${sourceAccount}"]`).click();
@@ -69,38 +61,30 @@ test.describe('nano_ roundtrip: send between own accounts', () => {
       await seededPage.locator('[data-testid="send-amount-input"]').fill('0.0001');
       await seededPage.locator('[data-testid="send-send-button"]').click();
 
-      const confirmButton = seededPage.locator('button:has-text("Confirm & Send")');
-      await expect(confirmButton).toBeVisible({ timeout: 15000 });
-      await confirmButton.click();
-      await expect(seededPage.locator('.wallet-notification').filter({ hasText: 'Successfully sent' })).toBeVisible({ timeout: 90000 });
+      await confirmNanoSend(seededPage, mode!, rpc, events, testInfo);
     });
 
-    test('should transfer XNO between own accounts', async ({ seededPage, testWallet }) => {
-      test.skip(skipOnchain, 'SKIP_ONCHAIN_E2E=true skips fund-moving tests');
-      test.slow();
-      test.setTimeout(180000);
+    test('should transfer XNO between own accounts', async ({ page: seededPage }, testInfo) => {
+      test.skip(!mode || (mode !== 'mock' && skipOnchain), 'Select NANO_E2E_POW; live modes require SKIP_ONCHAIN_E2E to be off.');
+      test.setTimeout(mode === 'local' ? 0 : 180_000);
+      const { accounts, rpc, events } = await prepareNanoSend(seededPage, mode!);
 
-      await seededPage.goto('/wallet');
-      await unlockWalletThroughBridge(seededPage);
       await seededPage.getByTestId('wallet-send-button').click();
       await expect(seededPage.locator('[data-testid="send-page-root"]')).toBeVisible();
-      const sourceAccount = testWallet.accounts[0];
+      const sourceAccount = accounts[0];
       await seededPage.locator(`button[data-account-id="${sourceAccount}"]`).click();
 
       // Switch to "Transfer between own accounts" tab
       await seededPage.locator('text=Transfer between own accounts').click();
 
       await seededPage.getByTestId('transfer-to-account-input').click();
-      const destinationAccount = testWallet.accounts[1];
+      const destinationAccount = accounts[1];
       await seededPage.locator(`button[data-account-id="${destinationAccount}"]`).click();
 
       await seededPage.locator('[data-testid="transfer-amount-input"]').fill('0.0001');
       await seededPage.locator('[data-testid="transfer-transfer-button"]').click();
 
-      const confirmButton = seededPage.locator('button:has-text("Confirm & Send")');
-      await expect(confirmButton).toBeVisible({ timeout: 15000 });
-      await confirmButton.click();
-      await expect(seededPage.locator('.wallet-notification').filter({ hasText: 'Successfully sent' })).toBeVisible({ timeout: 90000 });
+      await confirmNanoSend(seededPage, mode!, rpc, events, testInfo);
     });
   });
 });

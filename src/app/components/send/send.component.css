@@ -110,3 +110,13 @@
   color: #7c3aed;
   font-weight: bold;
 }
+
+button.send-icon-action,
+button.max-amt-button {
+  border: 0;
+  cursor: pointer;
+}
+
+button.send-icon-action {
+  background: transparent;
+}

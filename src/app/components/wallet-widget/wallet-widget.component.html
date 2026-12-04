@@ -81,11 +81,11 @@
   </a>
 }
 
-<div class="modal-position-bottom" id="unlock-wallet-modal" uk-modal>
-  <div class="uk-modal-dialog">
-    <button class="uk-modal-close-default" type="button" uk-close></button>
+<div class="modal-position-bottom" id="unlock-wallet-modal" (keydown)="keepUnlockFocus($event)" uk-modal>
+  <div class="uk-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="unlock-wallet-title">
+    <button class="uk-modal-close-default" type="button" aria-label="Close unlock dialog" uk-close></button>
     <div class="uk-modal-header">
-      <h2 class="uk-modal-title">Unlock Wallet</h2>
+      <h2 id="unlock-wallet-title" class="uk-modal-title">Unlock Wallet</h2>
     </div>
     <div class="uk-modal-body">
       <p class="unlock-explanation">Unlocking permits NaultCore to sign a receive block for confirmed funds and spend funds from this wallet.</p>
@@ -101,11 +101,16 @@
         }
       }
       @if (passkeyFallbackVisible || !walletService.canUsePasskeyUnlock) {
-      <input #passwordInput autofocus type="password" [(ngModel)]="unlockPassword" (keyup.enter)="unlockWallet()"
-        [class]="{ 'uk-input': true, 'password-input': true, 'uk-form-danger': !mayAttemptUnlock }"
-        [placeholder]="( mayAttemptUnlock ? 'Enter wallet password' : 'Incorrect password' )"
+      <label for="unlock-wallet-password" class="uk-form-label">Wallet password</label>
+      <input id="unlock-wallet-password" #passwordInput autofocus type="password" [(ngModel)]="unlockPassword" (keyup.enter)="unlockWallet()"
+        [class]="{ 'uk-input': true, 'password-input': true, 'uk-form-danger': incorrectPassword }"
+        [attr.aria-invalid]="incorrectPassword ? 'true' : null"
+        [attr.aria-describedby]="incorrectPassword ? 'unlock-password-error' : null"
         [disabled]="!mayAttemptUnlock"
         >
+        @if (incorrectPassword) {
+          <p id="unlock-password-error" class="uk-text-danger">Incorrect password. Try again.</p>
+        }
       }
     </div>
     <div class="uk-modal-footer uk-text-right nlt-button-group">

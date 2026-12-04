@@ -12,6 +12,8 @@ export class ApiService {
   private node = inject(NodeService);
   private appSettings = inject(AppSettingsService);
 
+  private readonly accountInfoRequests = new Map<string, Promise<any>>();
+
   storeKey = `nanovault-active-difficulty`;
 
   private async request(action, data, skipError, url = '', validateResponse?, authorization = this.appSettings.settings.serverAuth): Promise<any> {
@@ -168,16 +170,24 @@ export class ApiService {
   async process(block, subtype: TxType): Promise<{ hash: string, error?: string }> {
     return await this.request('process', { block: JSON.stringify(block), watch_work: 'false', subtype: TxType[subtype] }, false);
   }
-  async accountHistory(account, count = 25, raw = false, offset = 0, reverse = false): Promise<{history: any }> {
-    // use unlimited count if 0
-    if (count === 0) {
-      return await this.request('account_history', { account, raw, offset, reverse}, false);
-    } else {
-      return await this.request('account_history', { account, count, raw, offset, reverse}, false);
-    }
+  async accountHistory(
+    account: string, count = 25, raw = false, offset = 0, reverse = false, head?: string,
+  ): Promise<{ history: any }> {
+    return this.request('account_history', {
+      account, raw, offset, reverse,
+      ...(count === 0 ? {} : { count }),
+      ...(head ? { head } : {}),
+    }, false);
   }
-  async accountInfo(account): Promise<any> {
-    return await this.request('account_info', { account, pending: true, representative: true, weight: true }, false);
+  accountInfo(account: string): Promise<any> {
+    const { serverAPI, serverAuth } = this.appSettings.settings;
+    const key = JSON.stringify([serverAPI, serverAuth, account]);
+    const existing = this.accountInfoRequests.get(key);
+    if (existing) return existing;
+    const pending = this.request('account_info', { account, pending: true, representative: true, weight: true }, false)
+      .finally(() => this.accountInfoRequests.delete(key));
+    this.accountInfoRequests.set(key, pending);
+    return pending;
   }
   async pending(account, count): Promise<any> {
     return await this.request('pending', { account, count, source: true, include_only_confirmed: true }, false);

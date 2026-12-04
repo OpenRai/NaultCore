@@ -23,6 +23,7 @@ import { NostrNotificationService } from '../../services/nostr-notification.serv
 import { TestIds } from '../../testing/test-ids';
 import { branding } from 'environments/branding';
 import { WorkAccountStatus, WorkPoolService } from '../../services/work-pool.service';
+import { WalletTransaction } from '../../models/transaction.model';
 import { AccountLoadGeneration } from './account-load-generation';
 
 @Component({
@@ -59,9 +60,13 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
   zeroHash = '0000000000000000000000000000000000000000000000000000000000000000';
 
   accountHistory: any[] = [];
+  historyAccountOptions: ReadonlyArray<{ id: string; label: string }> = [];
   pendingBlocks = [];
-  pageSize = 25;
-  maxPageSize = 200;
+  private readonly historyPageSize = 25;
+  private readonly maxHistorySize = 200;
+  private historyHead: string | undefined;
+  private historyFetchedCount = 0;
+  private hasOlderHistory = false;
 
   repLabel: any = '';
   repVotingWeight: BigNumber;
@@ -185,6 +190,10 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
     });
 
     this.wallet.walletState$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(snapshot => {
+      this.historyAccountOptions = snapshot.accounts.map(account => ({
+        id: account.id,
+        label: account.addressBookName || this.getAccountLabel(account.id, account.id),
+      }));
       // Direct links can mount before persisted wallet accounts have hydrated.
       if (this.accountID && !this.accountID.startsWith('nnym_')) {
         this.walletAccount = this.wallet.getWalletAccount(this.accountID) || null;
@@ -798,15 +807,19 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
   async getAccountHistory(accountID: string, resetPage = true, generation = this.accountLoadGeneration.begin(accountID)) {
     if (resetPage) {
       this.accountHistory = [];
-      this.pageSize = 25;
+      this.historyHead = undefined;
+      this.historyFetchedCount = 0;
+      this.hasOlderHistory = false;
     }
 
     this.loadingTxList = true;
     this.updateTodayYesterdayDateStrings();
 
+    const offset = this.historyFetchedCount;
+    const count = Math.min(this.historyPageSize, this.maxHistorySize - offset);
     let history;
     try {
-      history = await this.api.accountHistory(accountID, this.pageSize, true);
+      history = await this.api.accountHistory(accountID, count, true, offset, false, this.historyHead);
     } catch (error) {
       if (this.isCurrentAccountLoad(generation, accountID)) this.loadingTxList = false;
       throw error;
@@ -826,7 +839,8 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
     );
 
     if (history && history.history && Array.isArray(history.history)) {
-      this.accountHistory = history.history.map(h => {
+      const page = history.history;
+      const rows = page.map(h => {
         h.local_date_string = (
             h.local_timestamp
           ? formatDate(h.local_timestamp * 1000, 'MMM d, y', 'en-US')
@@ -884,7 +898,14 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
       });
 
       // Currently not supporting non-state rep change or state epoch blocks
-      this.accountHistory = this.accountHistory.filter(h => h.type !== 'change' && h.subtype !== 'epoch');
+      const seen = new Set(this.accountHistory.map(block => block.hash));
+      this.accountHistory = [
+        ...this.accountHistory,
+        ...rows.filter(block => block.type !== 'change' && block.subtype !== 'epoch' && !seen.has(block.hash)),
+      ];
+      this.historyHead ??= page[0]?.hash;
+      this.historyFetchedCount += page.length;
+      this.hasOlderHistory = page.length === count && !!this.historyHead;
 
       if (additionalBlocksInfo.length) {
         let blocksInfo;
@@ -916,18 +937,71 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
             || this.getAccountLabel(blockData.block_account, null)
           );
         }
+        // Publish resolved counterparties to the table projection.
+        this.accountHistory = [...this.accountHistory];
       }
 
     } else {
-      this.accountHistory = [];
+      this.hasOlderHistory = false;
     }
 
     this.loadingTxList = false;
   }
 
+  get canLoadMoreHistory(): boolean {
+    return this.hasOlderHistory && this.historyFetchedCount < this.maxHistorySize;
+  }
+
+  private historyProjection?: {
+    accountId: string;
+    history: unknown[];
+    pending: unknown[];
+    pendingCount: number;
+    rows: WalletTransaction[];
+    blocks: Map<string, any>;
+  };
+
+  get tableHistory(): WalletTransaction[] {
+    const previous = this.historyProjection;
+    if (previous && previous.accountId === this.accountID && previous.history === this.accountHistory
+      && previous.pending === this.pendingBlocks && previous.pendingCount === this.pendingBlocks.length) {
+      return previous.rows;
+    }
+
+    const accountLabel = this.getAccountLabel(this.accountID, this.accountID);
+    const rows = [...this.pendingBlocks, ...this.accountHistory].map((block): WalletTransaction => {
+      const type = block.subtype ?? block.type;
+      return {
+        hash: block.hash,
+        sourceHash: type === 'receive' || type === 'open' ? block.link : null,
+        accountId: this.accountID,
+        accountLabel,
+        direction: type === 'change' ? 'change' : type === 'send' ? 'sent' : 'received',
+        amount: new BigNumber(type === 'change' ? 0 : block.amount || 0),
+        counterparty: block.link_as_account || block.account || null,
+        counterpartyLabel: block.addressBookName || null,
+        timestamp: Number(block.local_timestamp) || null,
+        status: block.isReceivable ? 'pending' : block.confirmed === false ? 'unconfirmed' : 'confirmed',
+        height: Number(block.height) || null,
+      };
+    });
+    this.historyProjection = {
+      accountId: this.accountID,
+      history: this.accountHistory,
+      pending: this.pendingBlocks,
+      pendingCount: this.pendingBlocks.length,
+      rows,
+      blocks: new Map([...this.accountHistory, ...this.pendingBlocks].map(block => [block.hash, block])),
+    };
+    return rows;
+  }
+
+  historyBlock(transaction: WalletTransaction) {
+    return this.historyProjection?.blocks.get(transaction.hash);
+  }
+
   async loadMore() {
-    if (this.pageSize <= this.maxPageSize) {
-      this.pageSize += 25;
+    if (!this.loadingTxList && this.canLoadMoreHistory) {
       await this.getAccountHistory(this.accountID, false);
     }
   }

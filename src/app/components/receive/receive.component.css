@@ -308,3 +308,19 @@
   font-weight: 600;
   display: inline-block;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .qr-confirmation {
+    transition: none;
+  }
+
+  .qr-confirmation.in > :first-child,
+  .qr-confirmation.in > :last-child,
+  .qr-confirmation.out {
+    animation: none;
+  }
+
+  .qr-confirmation.out {
+    opacity: 0;
+  }
+}

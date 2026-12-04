@@ -110,6 +110,8 @@
                           ></label>
                           <input
                             [(ngModel)]="amountNano"
+                            [attr.aria-invalid]="validNano ? null : 'true'"
+                            [attr.aria-describedby]="validNano ? null : 'receive-nano-amount-error'"
                             [ngClass]="{ 'uk-form-danger': !validNano }"
                             [attr.disabled]="pendingAccountModel == '0' || null"
                             autocomplete="off"
@@ -123,6 +125,9 @@
                             placeholder="Amount of XNO"
                             maxlength="40"
                             />
+                          @if (!validNano) {
+                            <p class="uk-text-danger" role="status" id="receive-nano-amount-error">Enter a valid XNO amount.</p>
+                          }
                         </div>
                         @if (settings.settings.displayCurrency) {
                           <div
@@ -142,13 +147,15 @@
                                 >
                                 <input
                                   [(ngModel)]="amountFiat"
+                            [attr.aria-invalid]="validFiat ? null : 'true'"
+                            [attr.aria-describedby]="validFiat ? null : 'receive-fiat-amount-error'"
                                   [ngClass]="{ 'uk-form-danger': !validFiat }"
                                   [attr.disabled]="pendingAccountModel == '0' || null"
                                   autocomplete="off"
                                   (input)="fiatAmountChange()"
                                   style="padding-left: 52px !important"
                                   class="uk-input"
-                                  id="form-horizontal-text-fiat"
+                                  id="form-horizontal-text-fiat" [attr.aria-label]="'Amount in ' + settings.settings.displayCurrency"
                                   type="number"
                                   inputmode="decimal"
                                   step="any"
@@ -156,6 +163,9 @@
                           settings.settings.displayCurrency
                         }}"
                                   />
+                          @if (!validFiat) {
+                            <p class="uk-text-danger" role="status" id="receive-fiat-amount-error">Enter a valid amount in the selected currency.</p>
+                          }
                               </div>
                             </div>
                           }
@@ -852,7 +862,7 @@
                                               (input)="fiatAmountChange()"
                                               style="padding-left: 52px !important"
                                               class="uk-input"
-                                              id="form-horizontal-text-fiat"
+                                              id="form-horizontal-text-fiat" [attr.aria-label]="'Amount in ' + settings.settings.displayCurrency"
                                               type="number"
                                               inputmode="decimal"
                                               step="any"

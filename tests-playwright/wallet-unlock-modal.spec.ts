@@ -53,16 +53,28 @@ test('the unlock modal rejects an incorrect password and accepts the wallet pass
   await page.goto('/accounts');
   const lockedWallet = page.locator('.nav-status-row:has-text("Wallet Locked")');
   await expect(lockedWallet).toBeVisible({ timeout: 15000 });
-  await lockedWallet.click();
+  await lockedWallet.press('Enter');
 
-  const passwordInput = page.locator('#unlock-wallet-modal input[type="password"]');
+  const dialog = page.getByRole('dialog', { name: 'Unlock Wallet' });
+  const passwordInput = dialog.getByLabel('Wallet password');
   const unlockButton = page.getByTestId('wallet-widget-unlock-button');
-  await expect(passwordInput).toBeVisible();
+  await expect(passwordInput).toBeFocused();
+  await unlockButton.focus();
+  await page.keyboard.press('Tab');
+  await expect(dialog.getByRole('button', { name: 'Close unlock dialog' })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(unlockButton).toBeFocused();
   await passwordInput.fill('incorrect-password');
   await unlockButton.click();
   await expect(lockedWallet).toBeVisible();
+  await expect(passwordInput).toHaveAttribute('aria-invalid', 'true');
+  await expect(passwordInput).toHaveAccessibleDescription('Incorrect password. Try again.');
 
-  await expect(unlockButton).toBeEnabled({ timeout: 1000 });
+  await expect(passwordInput).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(lockedWallet).toBeFocused();
+  await page.keyboard.press('Enter');
   await passwordInput.fill(e2eWalletPassword);
   await unlockButton.click();
   await expect(lockedWallet).not.toBeVisible();

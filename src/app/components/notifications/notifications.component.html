@@ -2,11 +2,12 @@
   @for (notification of notifications; track notification) {
     <div
       [class]="['uk-alert', notification.cssClass]"
+      [class.price-warning]="notification.identifier === 'price-adblock'"
       class="uk-animation-slide-bottom-small wallet-notification"
       (click)="removeNotification(notification)"
       uk-alert
       >
-      <a class="uk-alert-close close-notification" uk-close></a>
+      <button type="button" class="uk-alert-close close-notification" aria-label="Dismiss notification" uk-close></button>
       <p><span [innerHTML]="notification.message"></span>
         @if (notification.action === 'unlock-wallet') {
           <app-wallet-unlock-link labelKey="wallet-unlock.receive" />

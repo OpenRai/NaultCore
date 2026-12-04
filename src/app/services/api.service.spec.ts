@@ -47,6 +47,27 @@ describe('ApiService', () => {
     await expect(work).resolves.toEqual({ work: '0000000000000000' });
   });
 
+  it('requests an older history page relative to its original head', async () => {
+    const head = 'A'.repeat(64);
+    const page = service.accountHistory('nano_account', 25, true, 25, false, head);
+    const request = http.expectOne(rpc => rpc.body.action === 'account_history');
+    expect(request.request.body).toMatchObject({ head, offset: 25, count: 25, raw: true });
+    request.flush({ history: [] });
+    await expect(page).resolves.toEqual({ history: [] });
+  });
+
+  it('shares concurrent account info requests and fetches again when they finish', async () => {
+    const first = service.accountInfo('nano_account');
+    const second = service.accountInfo('nano_account');
+    http.expectOne(request => request.body.action === 'account_info').flush({ balance: '1' });
+
+    await expect(Promise.all([first, second])).resolves.toEqual([{ balance: '1' }, { balance: '1' }]);
+
+    const refresh = service.accountInfo('nano_account');
+    http.expectOne(request => request.body.action === 'account_info').flush({ balance: '2' });
+    await expect(refresh).resolves.toEqual({ balance: '2' });
+  });
+
   describe('probeServer', () => {
     it('returns success when node responds to version action', async () => {
       const probePromise = service.probeServer('https://candidate-rpc.example/api', 'Bearer candidate-token');

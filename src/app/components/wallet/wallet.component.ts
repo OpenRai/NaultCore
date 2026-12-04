@@ -168,7 +168,13 @@ export class WalletComponent implements OnInit, OnDestroy {
     this.cdr.markForCheck();
     const accountIds = accounts.map(a => a.id);
     const cachedRows = this.history.cachedRowsForAccounts(accountIds);
-    const freshRows = this.history.rowsForAccounts(accountIds);
+    const frontiers = new Map<string, string>();
+    if (this.walletState.sync.status === 'ready') {
+      for (const account of accounts) {
+        if (account.frontier) frontiers.set(account.id, account.frontier);
+      }
+    }
+    const freshRows = this.history.rowsForAccounts(accountIds, frontiers);
     void cachedRows.then(rowsByAccount => {
       if (token !== this.loadToken || !Array.from(rowsByAccount.values()).some(rows => rows.length > 0)) return;
       // On refresh, keep the current rows until the authoritative request

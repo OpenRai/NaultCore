@@ -1,7 +1,7 @@
 import BigNumber from 'bignumber.js';
 
 export type TransactionDirection = 'sent' | 'received';
-export type TransactionStatus = 'confirmed' | 'pending';
+export type TransactionStatus = 'confirmed' | 'pending' | 'unconfirmed';
 export type DirectionFilter = 'all' | TransactionDirection;
 
 /**
@@ -17,7 +17,7 @@ export interface WalletTransaction {
   /** The local wallet account this movement belongs to. */
   accountId: string;
   accountLabel: string;
-  direction: TransactionDirection;
+  direction: TransactionDirection | 'change';
   amount: BigNumber;
   /** The remote side of the movement. Null when the node did not report one. */
   counterparty: string | null;

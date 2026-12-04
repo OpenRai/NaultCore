@@ -147,6 +147,8 @@ export const TestIds = {
     receiveAccountButton: 'receive-account-button',
   },
   accountDetails: {
+    receiveButton: 'account-details-receive-button',
+    signBlockButton: 'account-details-sign-block-button',
     workStatus: 'account-details-work-status',
     workStatusCompact: 'account-details-work-status-compact',
   },
